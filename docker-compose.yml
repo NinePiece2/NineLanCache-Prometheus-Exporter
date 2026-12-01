@@ -1,0 +1,18 @@
+services:
+  api:
+    image: ghcr.io/ninepiece2/ninelancache-prometheus-exporter:latest
+    restart: unless-stopped
+    network_mode: "host"
+    environment:
+      - TZ=America/Toronto
+      - LANG=en_CA.UTF-8
+    volumes:
+      - "/mnt/NvmeSSD/LanCacheData/logs:/var/log/lancache:ro"
+      - "/mnt/NvmeSSD/LanCache-Exporter/data:/var/lib/lancache-exporter"
+    dns:
+      - 192.168.15.200
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"

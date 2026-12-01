@@ -36,7 +36,7 @@ go run . \
   -poll-interval 2s
 ```
 
-Metrics are available at `http://localhost:9469/metrics`; `/-/healthy` is a liveness endpoint. On startup, the exporter reports successful initial network and access-log polls, including the log checkpoint; if there are no new complete lines, it explicitly reports that it is waiting. Later scrape summaries are emitted only when complete lines are read, avoiding idle-poll noise. Logs go to stdout, visible in the terminal or debug output where it is launched. A running process remains live if the log is unavailable, but `lancache_log_reader_success` becomes `0`.
+Metrics are available at `http://localhost:9469/metrics`; `/healthz` is a liveness endpoint. On startup, the exporter reports successful initial network and access-log polls, including the log checkpoint; if there are no new complete lines, it explicitly reports that it is waiting. Later scrape summaries are emitted only when complete lines are read, avoiding idle-poll noise. Logs go to stdout, visible in the terminal or debug output where it is launched. A running process remains live if the log is unavailable, but `lancache_log_reader_success` becomes `0`.
 
 ## Prometheus
 

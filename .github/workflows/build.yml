@@ -1,4 +1,4 @@
-name: Build API Docker CI
+name: Build Docker CI
 
 on:
   push:
@@ -58,8 +58,8 @@ jobs:
             BUILD_DATE=${{ steps.current_time_step.outputs.time }}
             VCS_REF=${{ github.sha }}
           outputs: type=image,"name=${{ env.GHCR_IMAGE }}",push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=api-${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=api-${{ matrix.platform }}
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
 
       - name: Export digest
         run: |
@@ -100,9 +100,9 @@ jobs:
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create \
-            -t ${{ env.GHCR_IMAGE }}:api-beta \
+            -t ${{ env.GHCR_IMAGE }}:beta \
             $(printf '${{ env.GHCR_IMAGE }}@sha256:%s ' *)
 
       - name: Inspect result
         run: |
-          docker buildx imagetools inspect ${{ env.GHCR_IMAGE }}:api-beta
+          docker buildx imagetools inspect ${{ env.GHCR_IMAGE }}:beta
