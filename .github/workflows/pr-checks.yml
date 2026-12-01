@@ -89,3 +89,31 @@ jobs:
           name: golangci-lint-results
           path: lint-results.json
           if-no-files-found: ignore
+
+  run-vet:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Go 1.25
+        uses: actions/setup-go@v7.1.0
+        with:
+           go-version: '1.25'
+           token: ${{ github.token }}
+           cache: true
+        
+      - name: Download dependencies
+        run: go mod download
+    
+      - name: Run vet
+        run: go vet ./... | tee vet-results.txt || true
+
+      - name: Upload vet results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: go-vet-results
+          path: vet-results.txt
+          if-no-files-found: ignore
