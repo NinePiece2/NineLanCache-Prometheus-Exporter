@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"net"
 	"path/filepath"
 	"testing"
 
@@ -12,15 +13,17 @@ func TestMetricsExposeOnlyBoundedLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	network := NewNetworkMonitor()
+	network.counters["eth0"] = NetworkCounters{ReceivedBytes: 123, TransmittedBytes: 456}
 	registry := prometheus.NewRegistry()
-	registry.MustRegister(NewCollector(store))
+	registry.MustRegister(NewCollector(store, network))
 
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 5 {
-		t.Fatalf("got %d metric families; want 5", len(families))
+	if len(families) != 10 {
+		t.Fatalf("got %d metric families; want 10", len(families))
 	}
 
 	for _, family := range families {
@@ -38,6 +41,14 @@ func TestMetricsExposeOnlyBoundedLabels(t *testing.T) {
 				case "outcome":
 					if !isLineOutcome(label.GetValue()) {
 						t.Errorf("unexpected outcome label value %q", label.GetValue())
+					}
+				case "interface":
+					if label.GetValue() == "" {
+						t.Error("interface label cannot be empty")
+					}
+				case "client_ip":
+					if label.GetValue() != "other" && net.ParseIP(label.GetValue()) == nil {
+						t.Errorf("invalid client_ip label %q", label.GetValue())
 					}
 				default:
 					t.Errorf("unexpected label %q", label.GetName())

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 )
 
@@ -21,17 +23,26 @@ type CacheCounters struct {
 	MissRequests uint64 `json:"miss_requests"`
 }
 
+type ClientByteCounters struct {
+	HitBytes  uint64 `json:"hit_bytes"`
+	MissBytes uint64 `json:"miss_bytes"`
+}
+
 type persistedState struct {
-	Version     int                      `json:"version"`
-	Offset      int64                    `json:"offset"`
-	Fingerprint string                   `json:"fingerprint"`
-	Counters    map[string]CacheCounters `json:"counters"`
-	Lines       map[string]uint64        `json:"lines"`
+	Version        int                           `json:"version"`
+	Offset         int64                         `json:"offset"`
+	Fingerprint    string                        `json:"fingerprint"`
+	Counters       map[string]CacheCounters      `json:"counters"`
+	Lines          map[string]uint64             `json:"lines"`
+	ClientCounters map[string]ClientByteCounters `json:"client_counters,omitempty"`
+	ClientOverflow ClientByteCounters            `json:"client_overflow,omitempty"`
 }
 
 type snapshot struct {
 	Counters             map[string]CacheCounters
 	Lines                map[string]uint64
+	ClientCounters       map[string]ClientByteCounters
+	ClientOverflow       ClientByteCounters
 	ReaderSuccess        bool
 	LastSuccessfulReadAt float64
 }
@@ -40,6 +51,7 @@ type Store struct {
 	mu                   sync.RWMutex
 	path                 string
 	state                persistedState
+	maxClientIPs         int
 	readerSuccess        bool
 	lastSuccessfulReadAt float64
 }
@@ -70,12 +82,21 @@ func OpenStore(path string) (*Store, error) {
 				return nil, fmt.Errorf("unknown line outcome %q in state", outcome)
 			}
 		}
+		for clientIP := range state.ClientCounters {
+			ip := net.ParseIP(clientIP)
+			if ip == nil || ip.String() != clientIP {
+				return nil, fmt.Errorf("invalid client IP %q in state", clientIP)
+			}
+		}
 	}
 	if state.Counters == nil {
 		state.Counters = make(map[string]CacheCounters)
 	}
 	if state.Lines == nil {
 		state.Lines = make(map[string]uint64)
+	}
+	if state.ClientCounters == nil {
+		state.ClientCounters = make(map[string]ClientByteCounters)
 	}
 	for _, cache := range supportedCaches {
 		if _, ok := state.Counters[cache]; !ok {
@@ -88,16 +109,53 @@ func OpenStore(path string) (*Store, error) {
 		}
 	}
 
-	return &Store{path: path, state: state}, nil
+	return &Store{path: path, state: state, maxClientIPs: 256}, nil
 }
 
 func newPersistedState() persistedState {
 	return persistedState{
-		Version:     stateVersion,
-		Fingerprint: fingerprint([]byte{}),
-		Counters:    make(map[string]CacheCounters),
-		Lines:       make(map[string]uint64),
+		Version:        stateVersion,
+		Fingerprint:    fingerprint([]byte{}),
+		Counters:       make(map[string]CacheCounters),
+		Lines:          make(map[string]uint64),
+		ClientCounters: make(map[string]ClientByteCounters),
 	}
+}
+
+func (s *Store) ConfigureMaxClientIPs(limit int) error {
+	if limit < 0 {
+		return errors.New("maximum client IP count cannot be negative")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := clonePersistedState(s.state)
+	if len(next.ClientCounters) > limit {
+		addresses := make([]string, 0, len(next.ClientCounters))
+		for address := range next.ClientCounters {
+			addresses = append(addresses, address)
+		}
+		sort.Slice(addresses, func(i, j int) bool {
+			left := next.ClientCounters[addresses[i]]
+			right := next.ClientCounters[addresses[j]]
+			leftTotal := left.HitBytes + left.MissBytes
+			rightTotal := right.HitBytes + right.MissBytes
+			if leftTotal == rightTotal {
+				return addresses[i] < addresses[j]
+			}
+			return leftTotal > rightTotal
+		})
+		for _, address := range addresses[limit:] {
+			next.ClientOverflow.add(next.ClientCounters[address])
+			delete(next.ClientCounters, address)
+		}
+		if err := writeStateAtomically(s.path, next); err != nil {
+			return fmt.Errorf("persist client IP limit: %w", err)
+		}
+		s.state = next
+	}
+	s.maxClientIPs = limit
+	return nil
 }
 
 func (s *Store) snapshot() snapshot {
@@ -106,8 +164,27 @@ func (s *Store) snapshot() snapshot {
 	return snapshot{
 		Counters:             cloneCounters(s.state.Counters),
 		Lines:                cloneLines(s.state.Lines),
+		ClientCounters:       cloneClientCounters(s.state.ClientCounters),
+		ClientOverflow:       s.state.ClientOverflow,
 		ReaderSuccess:        s.readerSuccess,
 		LastSuccessfulReadAt: s.lastSuccessfulReadAt,
+	}
+}
+
+func (c *ClientByteCounters) add(other ClientByteCounters) {
+	c.HitBytes += other.HitBytes
+	c.MissBytes += other.MissBytes
+}
+
+func clonePersistedState(in persistedState) persistedState {
+	return persistedState{
+		Version:        in.Version,
+		Offset:         in.Offset,
+		Fingerprint:    in.Fingerprint,
+		Counters:       cloneCounters(in.Counters),
+		Lines:          cloneLines(in.Lines),
+		ClientCounters: cloneClientCounters(in.ClientCounters),
+		ClientOverflow: in.ClientOverflow,
 	}
 }
 
@@ -189,6 +266,14 @@ func cloneCounters(in map[string]CacheCounters) map[string]CacheCounters {
 
 func cloneLines(in map[string]uint64) map[string]uint64 {
 	out := make(map[string]uint64, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
+}
+
+func cloneClientCounters(in map[string]ClientByteCounters) map[string]ClientByteCounters {
+	out := make(map[string]ClientByteCounters, len(in))
 	for key, value := range in {
 		out[key] = value
 	}

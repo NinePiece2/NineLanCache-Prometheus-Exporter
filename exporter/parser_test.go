@@ -2,30 +2,33 @@ package exporter
 
 import "testing"
 
-func TestParseLineClassifiesEntriesWithoutHighCardinalityFields(t *testing.T) {
+func TestParseLineExtractsBoundedMetricFields(t *testing.T) {
 	tests := []struct {
-		name        string
-		line        string
-		wantCache   string
-		wantResult  string
-		wantBytes   uint64
-		wantOutcome string
+		name         string
+		line         string
+		wantCache    string
+		wantClientIP string
+		wantResult   string
+		wantBytes    uint64
+		wantOutcome  string
 	}{
 		{
-			name:        "steam hit",
-			line:        sampleLine("steam", "HIT", "4096"),
-			wantCache:   "steam",
-			wantResult:  "hit",
-			wantBytes:   4096,
-			wantOutcome: "processed",
+			name:         "steam hit",
+			line:         sampleLine("steam", "HIT", "4096"),
+			wantCache:    "steam",
+			wantClientIP: "192.168.1.25",
+			wantResult:   "hit",
+			wantBytes:    4096,
+			wantOutcome:  "processed",
 		},
 		{
-			name:        "unknown cache buckets into other",
-			line:        sampleLine("custom-cache-name", "MISS", "17"),
-			wantCache:   "other",
-			wantResult:  "miss",
-			wantBytes:   17,
-			wantOutcome: "processed",
+			name:         "unknown cache buckets into other",
+			line:         sampleLine("custom-cache-name", "MISS", "17"),
+			wantCache:    "other",
+			wantClientIP: "192.168.1.25",
+			wantResult:   "miss",
+			wantBytes:    17,
+			wantOutcome:  "processed",
 		},
 		{
 			name:        "loopback cache is ignored",
@@ -57,9 +60,9 @@ func TestParseLineClassifiesEntriesWithoutHighCardinalityFields(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := parseLine(tt.line)
-			if got.cache != tt.wantCache || got.result != tt.wantResult || got.bytes != tt.wantBytes || got.outcome != tt.wantOutcome {
-				t.Fatalf("parseLine() = %#v; want cache=%q result=%q bytes=%d outcome=%q",
-					got, tt.wantCache, tt.wantResult, tt.wantBytes, tt.wantOutcome)
+			if got.cache != tt.wantCache || got.clientIP != tt.wantClientIP || got.result != tt.wantResult || got.bytes != tt.wantBytes || got.outcome != tt.wantOutcome {
+				t.Fatalf("parseLine() = %#v; want cache=%q client_ip=%q result=%q bytes=%d outcome=%q",
+					got, tt.wantCache, tt.wantClientIP, tt.wantResult, tt.wantBytes, tt.wantOutcome)
 			}
 		})
 	}
@@ -70,6 +73,14 @@ func sampleLine(cache, upstream, bodyBytes string) string {
 }
 
 func sampleLineWithReferer(cache, upstream, bodyBytes, referer string) string {
-	return cache + ` 192.168.1.25 - - - - [01/Dec/2026:01:02:03 -0500] "GET /depot/123/chunk HTTP/1.1" 200 ` +
-		bodyBytes + ` "` + referer + `" "a user agent" ` + upstream + ` "cache.example" "-"`
+	return sampleLineForClient(cache, upstream, bodyBytes, "192.168.1.25", referer)
+}
+
+func sampleLineForClient(cache, upstream, bodyBytes, clientIP string, referer ...string) string {
+	ref := "-"
+	if len(referer) > 0 {
+		ref = referer[0]
+	}
+	return cache + ` ` + clientIP + ` - - - - [01/Dec/2026:01:02:03 -0500] "GET /depot/123/chunk HTTP/1.1" 200 ` +
+		bodyBytes + ` "` + ref + `" "a user agent" ` + upstream + ` "cache.example" "-"`
 }

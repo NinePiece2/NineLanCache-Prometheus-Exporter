@@ -3,6 +3,7 @@ package exporter
 import (
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -23,10 +24,11 @@ var supportedCaches = []string{
 }
 
 type parsedLine struct {
-	cache   string
-	result  string
-	bytes   uint64
-	outcome string
+	cache    string
+	clientIP string
+	result   string
+	bytes    uint64
+	outcome  string
 }
 
 func parseLine(line string) parsedLine {
@@ -58,11 +60,16 @@ func parseLine(line string) parsedLine {
 		cache = "other"
 	}
 
+	clientIP := ""
+	if ip := net.ParseIP(fields[1]); ip != nil {
+		clientIP = ip.String()
+	}
+
 	result := "miss"
 	if fields[12] == "HIT" {
 		result = "hit"
 	}
-	return parsedLine{cache: cache, result: result, bytes: bytes, outcome: "processed"}
+	return parsedLine{cache: cache, clientIP: clientIP, result: result, bytes: bytes, outcome: "processed"}
 }
 
 func isSupportedCache(cache string) bool {

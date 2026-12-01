@@ -15,46 +15,57 @@ type Reader struct {
 	store   *Store
 }
 
+type PollStats struct {
+	CompleteLines  int
+	ProcessedLines int
+	IgnoredLines   int
+	ParseErrors    int
+	HitBytes       uint64
+	MissBytes      uint64
+	HitRequests    uint64
+	MissRequests   uint64
+	LogReset       bool
+	Offset         int64
+	FileSize       int64
+}
+
 func NewReader(logPath string, store *Store) *Reader {
 	return &Reader{logPath: logPath, store: store}
 }
 
-func (r *Reader) Poll() error {
+func (r *Reader) Poll() (PollStats, error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 
 	file, err := os.Open(r.logPath)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", r.logPath, err)
+		return PollStats{}, fmt.Errorf("open %s: %w", r.logPath, err)
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("stat %s: %w", r.logPath, err)
+		return PollStats{}, fmt.Errorf("stat %s: %w", r.logPath, err)
 	}
 
-	next := persistedState{
-		Version:     r.store.state.Version,
-		Offset:      r.store.state.Offset,
-		Fingerprint: r.store.state.Fingerprint,
-		Counters:    cloneCounters(r.store.state.Counters),
-		Lines:       cloneLines(r.store.state.Lines),
-	}
+	var stats PollStats
+	stats.FileSize = info.Size()
+	next := clonePersistedState(r.store.state)
 	reset := next.Offset > info.Size()
 	if !reset {
 		currentFingerprint, err := fingerprintAt(file, next.Offset)
 		if err != nil {
-			return fmt.Errorf("check log checkpoint: %w", err)
+			return stats, fmt.Errorf("check log checkpoint: %w", err)
 		}
 		reset = currentFingerprint != next.Fingerprint
 	}
 	if reset {
+		stats.LogReset = true
 		next.Offset = 0
 		next.Fingerprint = fingerprint(nil)
 	}
 	if _, err := file.Seek(next.Offset, io.SeekStart); err != nil {
-		return fmt.Errorf("seek access log: %w", err)
+		return stats, fmt.Errorf("seek access log: %w", err)
 	}
 
 	reader := bufio.NewReader(file)
@@ -67,24 +78,51 @@ func (r *Reader) Poll() error {
 			line = strings.TrimSuffix(line, "\n")
 			line = strings.TrimSuffix(line, "\r")
 			record := parseLine(line)
+			stats.CompleteLines++
 			next.Lines[record.outcome]++
-			if record.outcome == "processed" {
+			switch record.outcome {
+			case "ignored":
+				stats.IgnoredLines++
+			case "parse_error":
+				stats.ParseErrors++
+			case "processed":
+				stats.ProcessedLines++
 				counters := next.Counters[record.cache]
 				if record.result == "hit" {
 					counters.HitBytes += record.bytes
 					counters.HitRequests++
+					stats.HitBytes += record.bytes
+					stats.HitRequests++
 				} else {
 					counters.MissBytes += record.bytes
 					counters.MissRequests++
+					stats.MissBytes += record.bytes
+					stats.MissRequests++
 				}
 				next.Counters[record.cache] = counters
+
+				clientCounters, isTracked := next.ClientCounters[record.clientIP]
+				if record.clientIP == "" || (!isTracked && len(next.ClientCounters) >= r.store.maxClientIPs) {
+					if record.result == "hit" {
+						next.ClientOverflow.HitBytes += record.bytes
+					} else {
+						next.ClientOverflow.MissBytes += record.bytes
+					}
+				} else {
+					if record.result == "hit" {
+						clientCounters.HitBytes += record.bytes
+					} else {
+						clientCounters.MissBytes += record.bytes
+					}
+					next.ClientCounters[record.clientIP] = clientCounters
+				}
 			}
 			position += int64(bytesRead)
 			changed = true
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
-				return fmt.Errorf("read access log: %w", readErr)
+				return stats, fmt.Errorf("read access log: %w", readErr)
 			}
 			break
 		}
@@ -93,20 +131,22 @@ func (r *Reader) Poll() error {
 	if !changed {
 		r.store.readerSuccess = true
 		r.store.lastSuccessfulReadAt = nowUnix()
-		return nil
+		stats.Offset = next.Offset
+		return stats, nil
 	}
 	next.Offset = position
 	next.Fingerprint, err = fingerprintAt(file, position)
 	if err != nil {
-		return fmt.Errorf("fingerprint access log checkpoint: %w", err)
+		return stats, fmt.Errorf("fingerprint access log checkpoint: %w", err)
 	}
 	if err := writeStateAtomically(r.store.path, next); err != nil {
-		return fmt.Errorf("persist exporter state: %w", err)
+		return stats, fmt.Errorf("persist exporter state: %w", err)
 	}
 	r.store.state = next
 	r.store.readerSuccess = true
 	r.store.lastSuccessfulReadAt = nowUnix()
-	return nil
+	stats.Offset = position
+	return stats, nil
 }
 
 func nowUnix() float64 {
