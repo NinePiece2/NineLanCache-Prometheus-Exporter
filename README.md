@@ -88,6 +88,12 @@ docker run --rm \
   ninelancache-prometheus-exporter
 ```
 
+The container runs as UID/GID `65532`. Docker-managed volumes are initialized with the correct ownership. The Compose example instead bind-mounts `/mnt/NvmeSSD/LanCache-Exporter/data` from the host, which hides the image directory and its ownership. Make the host directory and any existing state file accessible to UID/GID `65532`; for the example path:
+
+```sh
+sudo chown -R 65532:65532 /mnt/NvmeSSD/LanCache-Exporter/data
+```
+
 ## Validation
 
 ```sh
