@@ -1,5 +1,5 @@
 services:
-  api:
+  metrics:
     image: ghcr.io/ninepiece2/ninelancache-prometheus-exporter:latest
     restart: unless-stopped
     network_mode: "host"
