@@ -126,8 +126,8 @@ jobs:
       - name: Run linter
         uses: golangci/golangci-lint-action@v6
         with:
-          version: latest
-          args: --timeout=5m --output.json.path=lint-results.json
+          version: v1.64.8
+          args: --timeout=5m --out-format=json > lint-results.json
 
       - name: Upload lint results
         if: always()
