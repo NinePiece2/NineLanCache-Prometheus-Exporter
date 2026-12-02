@@ -66,14 +66,15 @@ jobs:
         shell: bash
         run: |
           if [[ -s test-results.json ]]; then
-            read -r passed failed skipped < <(
+            read -r passed failed skipped package_failures < <(
               jq -sr '
                 [ .[] | select(.Test != null and
                   (.Action == "pass" or .Action == "fail" or .Action == "skip")) ] as $tests
                 | [
                     ($tests | map(select(.Action == "pass")) | length),
                     ($tests | map(select(.Action == "fail")) | length),
-                    ($tests | map(select(.Action == "skip")) | length)
+                    ($tests | map(select(.Action == "skip")) | length),
+                    ([.[] | select(.Test == null and .Action == "fail")] | length)
                   ]
                 | @tsv
               ' test-results.json
@@ -98,6 +99,24 @@ jobs:
               echo "- Test result output was not generated."
             fi
           } | tee test-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -s test-results.json ]] && (( failed + package_failures > 0 )); then
+            {
+              echo
+              echo "### Failure output"
+              echo
+              echo '```text'
+              jq -sr '
+                . as $events
+                | [$events[] | select(.Action == "fail") | .Package] | unique as $failed_packages
+                | $events[] as $event
+                | select($event.Action == "output" and
+                  ($failed_packages | index($event.Package)) != null)
+                | $event.Output
+              ' test-results.json
+              echo '```'
+            } | tee -a test-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload test results
         if: always()
@@ -156,6 +175,19 @@ jobs:
             fi
           } | tee lint-summary.md >> "$GITHUB_STEP_SUMMARY"
 
+          if [[ -s lint-results.json ]] && (( ${issue_count:-0} > 0 )); then
+            {
+              echo
+              echo "### Issues"
+              echo
+              jq -r '
+                .Issues[]?
+                | "- `\(.Pos.Filename // "unknown"):\(.Pos.Line // 0)` " +
+                  "[\(.FromLinter // "unknown")]: \(.Text // "No message")"
+              ' lint-results.json
+            } | tee -a lint-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload lint results
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -186,7 +218,13 @@ jobs:
       - name: Run vet
         id: vet
         shell: bash
-        run: go vet ./... 2>&1 | tee vet-results.txt
+        run: |
+          set +e
+          go vet ./... 2>&1 | tee vet-results.txt
+          vet_status=${PIPESTATUS[0]}
+          set -e
+          jq -Rn '{Diagnostics: [inputs | select(length > 0)]}' vet-results.txt > vet-results.json
+          exit "$vet_status"
 
       - name: Summarize vet results
         if: always()
@@ -194,17 +232,33 @@ jobs:
           VET_OUTCOME: ${{ steps.vet.outcome }}
         shell: bash
         run: |
-          diagnostics=0
-          if [[ -s vet-results.txt ]]; then
-            diagnostics=$(grep -Ec '^[^#[:space:]].*:[0-9]+:[0-9]+: ' vet-results.txt || true)
+          if [[ -s vet-results.json ]]; then
+            diagnostics=$(jq -r '.Diagnostics | length' vet-results.json)
+          elif [[ "$VET_OUTCOME" == "success" ]]; then
+            diagnostics=0
           fi
 
           {
             echo "## Go vet results"
             echo
             echo "- **Vet step:** ${VET_OUTCOME:-not run}"
-            echo "- **Diagnostics:** ${diagnostics}"
+            if [[ -n "${diagnostics:-}" ]]; then
+              echo "- **Diagnostics:** ${diagnostics}"
+            else
+              echo "- Vet result output was not generated."
+            fi
           } | tee vet-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -s vet-results.json ]] && (( diagnostics > 0 )); then
+            {
+              echo
+              echo "### Diagnostics"
+              echo
+              echo '```text'
+              jq -r '.Diagnostics[]' vet-results.json
+              echo '```'
+            } | tee -a vet-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload vet results
         if: always()
@@ -212,6 +266,7 @@ jobs:
         with:
           name: go-vet-results
           path: |
+            vet-results.json
             vet-results.txt
             vet-summary.md
           if-no-files-found: ignore

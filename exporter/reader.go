@@ -33,7 +33,7 @@ func NewReader(logPath string, store *Store) *Reader {
 	return &Reader{logPath: logPath, store: store}
 }
 
-func (r *Reader) Poll() (PollStats, error) {
+func (r *Reader) Poll() (stats PollStats, resultErr error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 
@@ -41,14 +41,17 @@ func (r *Reader) Poll() (PollStats, error) {
 	if err != nil {
 		return PollStats{}, fmt.Errorf("open %s: %w", r.logPath, err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close access log %s: %w", r.logPath, err))
+		}
+	}()
 
 	info, err := file.Stat()
 	if err != nil {
 		return PollStats{}, fmt.Errorf("stat %s: %w", r.logPath, err)
 	}
 
-	var stats PollStats
 	stats.FileSize = info.Size()
 	next := clonePersistedState(r.store.state)
 	reset := next.Offset > info.Size()

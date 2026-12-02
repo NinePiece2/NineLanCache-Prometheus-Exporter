@@ -194,7 +194,7 @@ func (s *Store) SetReaderError() {
 	s.readerSuccess = false
 }
 
-func writeStateAtomically(path string, state persistedState) error {
+func writeStateAtomically(path string, state persistedState) (resultErr error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
@@ -204,22 +204,31 @@ func writeStateAtomically(path string, state persistedState) error {
 		return fmt.Errorf("create temporary state file: %w", err)
 	}
 	tempPath := file.Name()
-	defer os.Remove(tempPath)
+	fileClosed := false
+	defer func() {
+		if !fileClosed {
+			if err := file.Close(); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("close temporary state file %s: %w", tempPath, err))
+			}
+		}
+		if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary state file %s: %w", tempPath, err))
+		}
+	}()
 
 	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
 		return fmt.Errorf("set state file permissions: %w", err)
 	}
 	if err := json.NewEncoder(file).Encode(state); err != nil {
-		_ = file.Close()
 		return fmt.Errorf("encode state file: %w", err)
 	}
 	if err := file.Sync(); err != nil {
-		_ = file.Close()
 		return fmt.Errorf("sync state file: %w", err)
 	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close state file: %w", err)
+	closeErr := file.Close()
+	fileClosed = true
+	if closeErr != nil {
+		return fmt.Errorf("close state file: %w", closeErr)
 	}
 	if err := os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("replace state file: %w", err)
@@ -228,7 +237,11 @@ func writeStateAtomically(path string, state persistedState) error {
 	if err != nil {
 		return fmt.Errorf("open state directory: %w", err)
 	}
-	defer dirFile.Close()
+	defer func() {
+		if err := dirFile.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close state directory: %w", err))
+		}
+	}()
 	if err := dirFile.Sync(); err != nil {
 		return fmt.Errorf("sync state directory: %w", err)
 	}
