@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+env:
+  GO_VERSION: '1.27'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,10 +16,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Go 1.25
+      - name: Setup Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@v7.1.0
         with:
-           go-version: '1.25'
+           go-version: ${{ env.GO_VERSION }}
            token: ${{ github.token }}
            cache: true
         
@@ -41,10 +44,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Go 1.25
+      - name: Setup Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@v7.1.0
         with:
-           go-version: '1.25'
+           go-version: ${{ env.GO_VERSION }}
            token: ${{ github.token }}
            cache: true
         
@@ -113,10 +116,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Go 1.25
+      - name: Setup Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@v7.1.0
         with:
-           go-version: '1.25'
+           go-version: ${{ env.GO_VERSION }}
            token: ${{ github.token }}
            cache: true
         
@@ -124,17 +127,43 @@ jobs:
         run: go mod download
     
       - name: Run linter
+        id: linter
         uses: golangci/golangci-lint-action@v6
         with:
           version: v1.64.8
           args: --timeout=5m --out-format=json > lint-results.json
+
+      - name: Summarize lint results
+        if: always()
+        env:
+          LINT_OUTCOME: ${{ steps.linter.outcome }}
+        shell: bash
+        run: |
+          if [[ -s lint-results.json ]]; then
+            issue_count=$(jq -r '(.Issues // []) | length' lint-results.json)
+          elif [[ "$LINT_OUTCOME" == "success" ]]; then
+            issue_count=0
+          fi
+
+          {
+            echo "## Go lint results"
+            echo
+            echo "- **Linter step:** ${LINT_OUTCOME:-not run}"
+            if [[ -n "${issue_count:-}" ]]; then
+              echo "- **Issues:** ${issue_count}"
+            else
+              echo "- Linter result output was not generated."
+            fi
+          } | tee lint-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload lint results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: golangci-lint-results
-          path: lint-results.json
+          path: |
+            lint-results.json
+            lint-summary.md
           if-no-files-found: ignore
 
   run-vet:
@@ -144,10 +173,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Go 1.25
+      - name: Setup Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@v7.1.0
         with:
-           go-version: '1.25'
+           go-version: ${{ env.GO_VERSION }}
            token: ${{ github.token }}
            cache: true
         
@@ -155,12 +184,34 @@ jobs:
         run: go mod download
     
       - name: Run vet
-        run: go vet ./... | tee vet-results.txt || true
+        id: vet
+        shell: bash
+        run: go vet ./... 2>&1 | tee vet-results.txt
+
+      - name: Summarize vet results
+        if: always()
+        env:
+          VET_OUTCOME: ${{ steps.vet.outcome }}
+        shell: bash
+        run: |
+          diagnostics=0
+          if [[ -s vet-results.txt ]]; then
+            diagnostics=$(grep -Ec '^[^#[:space:]].*:[0-9]+:[0-9]+: ' vet-results.txt || true)
+          fi
+
+          {
+            echo "## Go vet results"
+            echo
+            echo "- **Vet step:** ${VET_OUTCOME:-not run}"
+            echo "- **Diagnostics:** ${diagnostics}"
+          } | tee vet-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload vet results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: go-vet-results
-          path: vet-results.txt
+          path: |
+            vet-results.txt
+            vet-summary.md
           if-no-files-found: ignore
