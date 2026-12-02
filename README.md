@@ -14,6 +14,8 @@ A small Go exporter that reads LanCache `access.log` and exposes bounded-cardina
 | `lancache_log_reader_last_success_timestamp_seconds` | Gauge | none | Time of the last successful poll |
 | `lancache_network_receive_bytes_total` | Counter | `interface` | Bytes received by an active non-loopback interface |
 | `lancache_network_transmit_bytes_total` | Counter | `interface` | Bytes transmitted by an active non-loopback interface |
+| `lancache_network_receive_bytes_per_second` | Gauge | `interface` | Current receive rate in bytes per second |
+| `lancache_network_transmit_bytes_per_second` | Gauge | `interface` | Current transmit rate in bytes per second |
 | `lancache_network_reader_success` | Gauge | none | Whether interface counters were read successfully |
 | `lancache_network_reader_last_success_timestamp_seconds` | Gauge | none | Time of the last successful interface poll |
 
@@ -21,7 +23,7 @@ A small Go exporter that reads LanCache `access.log` and exposes bounded-cardina
 
 Per-client series are capped by `-max-client-ips` (default `256`). The exporter tracks up to that many first-seen valid IPs and groups excess or invalid addresses under `client_ip="other"`. The IP counters and overflow total are persisted atomically with the log checkpoint. Set `-max-client-ips 0` to disable individual IP series and aggregate all client bytes under `other`. Raise the cap before running if you expect more tracked clients; bytes already aggregated into `other` cannot later be attributed to individual IPs.
 
-Network metrics use one `interface` label per active, non-loopback device; down and `veth` interfaces are excluded. This is a bounded set based on the host's network devices. Prometheus receives cumulative OS byte counters, and Grafana calculates bytes per second from their rate. The interface dropdown therefore changes the dashboard query without requiring an exporter restart.
+Network metrics use one `interface` label per active, non-loopback device; down and `veth` interfaces are excluded. This is a bounded set based on the host's network devices. Along with cumulative OS byte counters, the exporter reports receive and transmit byte rates calculated between successful polls. Rates are zero until two polls are available and after a counter reset or new interface is detected.
 
 The exporter checkpoints its byte offset and cumulative counters in a local JSON state file. State replacement is atomic, so a restart resumes from the last committed complete line. An incomplete final line is held until its newline arrives. If the file is truncated or its contents at the checkpoint change, the reader starts at the beginning of the current file while preserving accumulated counters.
 
@@ -69,9 +71,9 @@ sum by (client_ip, result) (increase(lancache_client_bytes_total[$__range]))
 # Grafana dashboard variable query for an interface dropdown
 label_values(lancache_network_receive_bytes_total, interface)
 
-# Receive and transmit bytes per second for the selected interface
-rate(lancache_network_receive_bytes_total{interface="$interface"}[$__rate_interval])
-rate(lancache_network_transmit_bytes_total{interface="$interface"}[$__rate_interval])
+# Current receive and transmit bytes per second for the selected interface
+lancache_network_receive_bytes_per_second{interface="$interface"}
+lancache_network_transmit_bytes_per_second{interface="$interface"}
 ```
 
 For Docker deployments on Linux, use host networking if you want to monitor the host's physical interfaces. With bridge networking, the exporter sees the interfaces in its container network namespace instead.

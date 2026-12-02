@@ -7,18 +7,20 @@ import (
 )
 
 type Collector struct {
-	store            *Store
-	network          *NetworkMonitor
-	bytesDesc        *prometheus.Desc
-	clientBytesDesc  *prometheus.Desc
-	requestsDesc     *prometheus.Desc
-	linesDesc        *prometheus.Desc
-	readerSuccess    *prometheus.Desc
-	lastSuccessfulAt *prometheus.Desc
-	networkReceive   *prometheus.Desc
-	networkTransmit  *prometheus.Desc
-	networkSuccess   *prometheus.Desc
-	networkLastRead  *prometheus.Desc
+	store               *Store
+	network             *NetworkMonitor
+	bytesDesc           *prometheus.Desc
+	clientBytesDesc     *prometheus.Desc
+	requestsDesc        *prometheus.Desc
+	linesDesc           *prometheus.Desc
+	readerSuccess       *prometheus.Desc
+	lastSuccessfulAt    *prometheus.Desc
+	networkReceive      *prometheus.Desc
+	networkTransmit     *prometheus.Desc
+	networkReceiveRate  *prometheus.Desc
+	networkTransmitRate *prometheus.Desc
+	networkSuccess      *prometheus.Desc
+	networkLastRead     *prometheus.Desc
 }
 
 func NewCollector(store *Store, network *NetworkMonitor) *Collector {
@@ -65,6 +67,16 @@ func NewCollector(store *Store, network *NetworkMonitor) *Collector {
 			"Bytes transmitted by each network interface in the current network namespace.",
 			[]string{"interface"}, nil,
 		),
+		networkReceiveRate: prometheus.NewDesc(
+			"lancache_network_receive_bytes_per_second",
+			"Current receive rate in bytes per second for each network interface.",
+			[]string{"interface"}, nil,
+		),
+		networkTransmitRate: prometheus.NewDesc(
+			"lancache_network_transmit_bytes_per_second",
+			"Current transmit rate in bytes per second for each network interface.",
+			[]string{"interface"}, nil,
+		),
 		networkSuccess: prometheus.NewDesc(
 			"lancache_network_reader_success",
 			"Whether network interface counters were read successfully on the last poll.",
@@ -87,6 +99,8 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.lastSuccessfulAt
 	ch <- c.networkReceive
 	ch <- c.networkTransmit
+	ch <- c.networkReceiveRate
+	ch <- c.networkTransmitRate
 	ch <- c.networkSuccess
 	ch <- c.networkLastRead
 }
@@ -126,6 +140,10 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	for name, counters := range network.Counters {
 		ch <- prometheus.MustNewConstMetric(c.networkReceive, prometheus.CounterValue, float64(counters.ReceivedBytes), name)
 		ch <- prometheus.MustNewConstMetric(c.networkTransmit, prometheus.CounterValue, float64(counters.TransmittedBytes), name)
+	}
+	for name, rates := range network.Rates {
+		ch <- prometheus.MustNewConstMetric(c.networkReceiveRate, prometheus.GaugeValue, rates.ReceivedBytesPerSecond, name)
+		ch <- prometheus.MustNewConstMetric(c.networkTransmitRate, prometheus.GaugeValue, rates.TransmittedBytesPerSecond, name)
 	}
 	networkSuccess := 0.0
 	if network.ReaderSuccess {

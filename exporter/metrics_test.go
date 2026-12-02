@@ -15,6 +15,7 @@ func TestMetricsExposeOnlyBoundedLabels(t *testing.T) {
 	}
 	network := NewNetworkMonitor()
 	network.counters["eth0"] = NetworkCounters{ReceivedBytes: 123, TransmittedBytes: 456}
+	network.rates["eth0"] = NetworkRates{ReceivedBytesPerSecond: 12.5, TransmittedBytesPerSecond: 45.6}
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(NewCollector(store, network))
 
@@ -22,11 +23,18 @@ func TestMetricsExposeOnlyBoundedLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 10 {
-		t.Fatalf("got %d metric families; want 10", len(families))
+	if len(families) != 12 {
+		t.Fatalf("got %d metric families; want 12", len(families))
 	}
 
+	rateValues := map[string]float64{}
 	for _, family := range families {
+		if family.GetName() == "lancache_network_receive_bytes_per_second" ||
+			family.GetName() == "lancache_network_transmit_bytes_per_second" {
+			for _, metric := range family.GetMetric() {
+				rateValues[family.GetName()] = metric.GetGauge().GetValue()
+			}
+		}
 		for _, metric := range family.GetMetric() {
 			for _, label := range metric.GetLabel() {
 				switch label.GetName() {
@@ -55,5 +63,11 @@ func TestMetricsExposeOnlyBoundedLabels(t *testing.T) {
 				}
 			}
 		}
+	}
+	if got := rateValues["lancache_network_receive_bytes_per_second"]; got != 12.5 {
+		t.Errorf("receive rate = %v; want 12.5 bytes/second", got)
+	}
+	if got := rateValues["lancache_network_transmit_bytes_per_second"]; got != 45.6 {
+		t.Errorf("transmit rate = %v; want 45.6 bytes/second", got)
 	}
 }

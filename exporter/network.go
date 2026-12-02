@@ -14,8 +14,14 @@ type NetworkCounters struct {
 	TransmittedBytes uint64
 }
 
+type NetworkRates struct {
+	ReceivedBytesPerSecond    float64
+	TransmittedBytesPerSecond float64
+}
+
 type networkSnapshot struct {
 	Counters             map[string]NetworkCounters
+	Rates                map[string]NetworkRates
 	ReaderSuccess        bool
 	LastSuccessfulReadAt float64
 }
@@ -23,12 +29,16 @@ type networkSnapshot struct {
 type NetworkMonitor struct {
 	mu                   sync.RWMutex
 	counters             map[string]NetworkCounters
+	rates                map[string]NetworkRates
 	readerSuccess        bool
 	lastSuccessfulReadAt float64
 }
 
 func NewNetworkMonitor() *NetworkMonitor {
-	return &NetworkMonitor{counters: make(map[string]NetworkCounters)}
+	return &NetworkMonitor{
+		counters: make(map[string]NetworkCounters),
+		rates:    make(map[string]NetworkRates),
+	}
 }
 
 func (m *NetworkMonitor) Poll() error {
@@ -53,12 +63,32 @@ func (m *NetworkMonitor) Poll() error {
 		}
 	}
 
-	m.mu.Lock()
-	m.counters = current
-	m.readerSuccess = true
-	m.lastSuccessfulReadAt = nowUnix()
-	m.mu.Unlock()
+	m.setCounters(current, nowUnix())
 	return nil
+}
+
+func (m *NetworkMonitor) setCounters(current map[string]NetworkCounters, timestamp float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rates := make(map[string]NetworkRates, len(current))
+	elapsed := timestamp - m.lastSuccessfulReadAt
+	if elapsed > 0 {
+		for name, counters := range current {
+			previous, ok := m.counters[name]
+			if !ok || counters.ReceivedBytes < previous.ReceivedBytes || counters.TransmittedBytes < previous.TransmittedBytes {
+				continue
+			}
+			rates[name] = NetworkRates{
+				ReceivedBytesPerSecond:    float64(counters.ReceivedBytes-previous.ReceivedBytes) / elapsed,
+				TransmittedBytesPerSecond: float64(counters.TransmittedBytes-previous.TransmittedBytes) / elapsed,
+			}
+		}
+	}
+	m.counters = current
+	m.rates = rates
+	m.readerSuccess = true
+	m.lastSuccessfulReadAt = timestamp
 }
 
 func (m *NetworkMonitor) SetReaderError() {
@@ -74,8 +104,13 @@ func (m *NetworkMonitor) snapshot() networkSnapshot {
 	for name, value := range m.counters {
 		counters[name] = value
 	}
+	rates := make(map[string]NetworkRates, len(m.rates))
+	for name, value := range m.rates {
+		rates[name] = value
+	}
 	return networkSnapshot{
 		Counters:             counters,
+		Rates:                rates,
 		ReaderSuccess:        m.readerSuccess,
 		LastSuccessfulReadAt: m.lastSuccessfulReadAt,
 	}
