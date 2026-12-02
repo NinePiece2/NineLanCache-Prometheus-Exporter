@@ -1,4 +1,4 @@
-name: PR Build & Test API
+name: PR Build & Test
 
 on:
   pull_request:
@@ -52,14 +52,58 @@ jobs:
         run: go mod download
     
       - name: Run tests
+        id: tests
+        shell: bash
         run: go test -json ./... | tee test-results.json
+
+      - name: Summarize test results
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        shell: bash
+        run: |
+          if [[ -s test-results.json ]]; then
+            read -r passed failed skipped < <(
+              jq -sr '
+                [ .[] | select(.Test != null and
+                  (.Action == "pass" or .Action == "fail" or .Action == "skip")) ] as $tests
+                | [
+                    ($tests | map(select(.Action == "pass")) | length),
+                    ($tests | map(select(.Action == "fail")) | length),
+                    ($tests | map(select(.Action == "skip")) | length)
+                  ]
+                | @tsv
+              ' test-results.json
+            )
+            total=$((passed + failed + skipped))
+          else
+            passed=0
+            failed=0
+            skipped=0
+            total=0
+          fi
+
+          {
+            echo "## Go test results"
+            echo
+            echo "- **Test step:** ${TEST_OUTCOME:-not run}"
+            if [[ -s test-results.json ]]; then
+              echo "- **Passed:** ${passed} / ${total}"
+              echo "- **Failed:** ${failed}"
+              echo "- **Skipped:** ${skipped}"
+            else
+              echo "- Test result output was not generated."
+            fi
+          } | tee test-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: go-test-results
-          path: test-results.json
+          path: |
+            test-results.json
+            test-summary.md
           if-no-files-found: ignore
         
   run-lint:
@@ -80,7 +124,10 @@ jobs:
         run: go mod download
     
       - name: Run linter
-        run: golangci-lint run --timeout 5m --out-format json > lint-results.json || true
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=5m --output.json.path=lint-results.json
 
       - name: Upload lint results
         if: always()
