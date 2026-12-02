@@ -128,10 +128,10 @@ jobs:
     
       - name: Run linter
         id: linter
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v9.3.0
         with:
-          version: v1.64.8
-          args: --timeout=5m --out-format=json > lint-results.json
+          version: v2.15.0
+          args: --timeout=5m --output.json.path=lint-results.json
 
       - name: Summarize lint results
         if: always()
